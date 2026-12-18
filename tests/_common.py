@@ -1,0 +1,104 @@
+"""Shared command execution and reporting for the shipping tests."""
+
+import os
+import signal
+import subprocess
+import time
+from contextlib import contextmanager
+from pathlib import Path
+
+
+def command(*args, input_text=None):
+    result = subprocess.run(args, input=input_text, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True, errors="replace")
+    if result.returncode:
+        detail = result.stderr.strip() or result.stdout.strip()
+        raise RuntimeError(f"{' '.join(map(str, args))} exited {result.returncode}: {detail}")
+    return result.stdout.strip()
+
+
+def start_rpu(state, tty, timeout):
+    if state.read_text().strip() not in ("running", "attached"):
+        state.write_text("start\n")
+    deadline = time.monotonic() + timeout
+    while not tty.is_char_device():
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f"RPMsg console did not appear: {tty}")
+        time.sleep(1)
+
+
+def verify_files(expected, actual):
+    with expected.open("rb") as source, actual.open("rb") as readback:
+        offset = 0
+        while True:
+            block = source.read(1024 * 1024)
+            if block != readback.read(1024 * 1024):
+                raise ValueError(f"{actual.name} differs from {expected.name} in block at byte {offset}")
+            if not block:
+                return
+            offset += len(block)
+
+
+class Results:
+    def __init__(self, suite):
+        self.suite = suite
+        self.passed = 0
+        self.failed = 0
+
+    def record(self, passed, check, detail=""):
+        message = " ".join(f"{self.suite} | {check}".splitlines())
+        if detail:
+            message += " | " + " ".join(str(detail).splitlines())
+        if passed:
+            self.passed += 1
+            print(f"PASS | {message}", flush=True)
+        else:
+            self.failed += 1
+            print(f"FAIL | {message}", flush=True)
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                print("::error::" + message.replace("%", "%25"), flush=True)
+
+    @contextmanager
+    def check(self, label):
+        try:
+            yield
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.record(False, label, exc)
+        else:
+            self.record(True, label)
+
+
+def exit_on_signal(signum, frame):
+    # Unwind mount and temporary-file cleanup when the runner cancels a job.
+    raise SystemExit(128 + signum)
+
+
+def run_suites(suites, names=()):
+    for signum in (signal.SIGHUP, signal.SIGTERM):
+        signal.signal(signum, exit_on_signal)
+    reports = []
+    for name in sorted(set(names or suites)):
+        report = Results(name)
+        reports.append(report)
+        if name not in suites:
+            report.record(False, "Unknown test")
+            continue
+        try:
+            suites[name](report)
+        except (OSError, RuntimeError, ValueError) as exc:
+            report.record(False, "Test aborted", exc)
+
+    passed = sum(report.passed for report in reports)
+    failed = sum(report.failed for report in reports)
+    print(f"SUMMARY | {passed} passed | {failed} failed", flush=True)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with Path(summary).open("a", encoding="utf-8") as out:
+            print("### SC-OBC Module V1 shipping tests\n", file=out)
+            print("| Test | Passed checks | Failed checks |", file=out)
+            print("| --- | ---: | ---: |", file=out)
+            for report in reports:
+                label = report.suite if report.suite in suites else "Unknown test"
+                print(f"| {label} | {report.passed} | {report.failed} |", file=out)
+            print(f"| **Total** | **{passed}** | **{failed}** |\n", file=out)
+    return int(failed != 0)
