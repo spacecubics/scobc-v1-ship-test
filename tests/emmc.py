@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import errno
+import fcntl
 import os
 import re
 import tempfile
@@ -10,6 +11,7 @@ from _common import command, run_suites
 
 DEVICE = Path("/dev/mmcblk1")
 PARTITION = Path("/dev/mmcblk1p1")
+FAT32_ONLY = (0x0B, 0, 0, 0)
 
 
 def is_mounted(mount):
@@ -51,15 +53,44 @@ def is_erased(partition):
     return True
 
 
+def mbr_partition_types():
+    # BusyBox fdisk cannot select the Id column. Check the four MBR
+    # entries directly (16 bytes each, with the type at offset 4).
+    with DEVICE.open("rb") as disk:
+        mbr = disk.read(512)
+    if len(mbr) != 512:
+        raise RuntimeError(f"Short read of the first sector on {DEVICE}")
+    if mbr[510:] != b"\x55\xaa":
+        return ()
+    return tuple(mbr[start + 4] for start in range(446, 510, 16))
+
+
+def create_partition():
+    if any(mbr_partition_types()) or any(DEVICE.parent.glob(f"{DEVICE.name}p[0-9]*")):
+        raise RuntimeError(f"Partitions exist despite an empty fdisk listing for {DEVICE}")
+
+    # BusyBox defaults to a track boundary. Start at 1 MiB on this eMMC.
+    commands = "n\np\n1\n2048\n\nt\nb\nw\n"
+    if "--lock" in command("fdisk", "--help"):
+        command("fdisk", "--lock=yes", "-u", DEVICE, input_text=commands)
+    else:
+        # Take the same disk lock as util-linux fdisk to coordinate with udev.
+        with DEVICE.open("rb") as disk:
+            fcntl.flock(disk, fcntl.LOCK_EX)
+            # Keep the lock until fdisk exits even if the runner is killed.
+            command("fdisk", "-u", DEVICE, input_text=commands, pass_fds=(disk.fileno(),))
+    if mbr_partition_types() != FAT32_ONLY:
+        raise RuntimeError(f"Failed to create a single FAT32 partition on {DEVICE}")
+
+
 def mount_emmc(mount):
     # Serialize provisioning by concurrent shipping-test runs.
     with Path("/run/ship-test-emmc.lock").open("a") as lock:
         os.lockf(lock.fileno(), os.F_LOCK, 0)
-        table = command("fdisk", "-l", "-o", "Device", DEVICE)
-        partitions = [row.strip() for row in table.splitlines() if row.startswith(f"{DEVICE}p")]
+        table = command("fdisk", "-l", DEVICE)
+        partitions = [row.split()[0] for row in table.splitlines() if row.startswith(f"{DEVICE}p")]
         if not partitions:
-            # Coordinate the partition-table update with udev's disk lock.
-            command("fdisk", "--lock=yes", DEVICE, input_text="n\np\n1\n\n\nt\nb\nw\n")
+            create_partition()
         elif str(PARTITION) not in partitions:
             raise ValueError(f"{PARTITION} is missing on an already partitioned device")
 
@@ -73,8 +104,7 @@ def mount_emmc(mount):
                 except RuntimeError as mount_error:
                     if is_mounted(mount) or partitions != [str(PARTITION)]:
                         raise
-                    types = command("fdisk", "-l", "-o", "Device,Id", DEVICE)
-                    if [str(PARTITION), "b"] not in [line.split() for line in types.splitlines()]:
+                    if mbr_partition_types() != FAT32_ONLY:
                         raise
                     if not is_erased(partition):
                         raise RuntimeError(

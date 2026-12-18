@@ -33,7 +33,7 @@ verification. With a 64 KiB eraseblock, this discards the entire first
   open their shared lock in `/run` for writing.
 - `gpiodetect`, `gpioset` with `--banner`, and `gpioget` from libgpiod 2.x for GPIO
 - `devmem` for PL GPIO
-- `mount`, `umount`, util-linux `fdisk` with `--lock` support, and `mkfs.vfat` for eMMC
+- `mount`, `umount`, `fdisk` (BusyBox or util-linux), and `mkfs.vfat` for eMMC
 - `mtd_debug` for QSPI and `flash_erase` for NOR flash
 - RPU firmware with the RPMsg shell commands `bootmem` for QSPI and `sensor` for sensor readings
 - `hwclock` for RTC, and `ip` and `ping` for Ethernet
