@@ -6,7 +6,7 @@ import termios
 import time
 from pathlib import Path
 
-from _common import run_suites, start_rpu
+from _common import rpmsg_lock, run_suites, start_rpu
 
 CHANNELS = ("Temp Average", "CV Total", "CV SYS", "CV PS", "CV PL")
 NOMINAL_VOLTS = 5
@@ -58,6 +58,7 @@ def query_sensor(tty, timeout):
             termios.tcsetattr(fd, termios.TCSANOW, saved)
 
 
+@rpmsg_lock()
 def run(results):
     state = Path(os.environ.get("SENSOR_REMOTEPROC_STATE") or "/sys/class/remoteproc/remoteproc0/state")
     tty = Path(os.environ.get("SENSOR_RPMSG_TTY") or "/dev/ttyRPMSG0")

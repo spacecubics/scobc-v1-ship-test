@@ -26,7 +26,9 @@ Interrupting power during erase or restoration can destroy that data.
 
 ## Requirements
 
-- Python 3.7 or later and permission to access the board devices and sysfs
+- Run the shipping tests as root on Linux with Python 3.7 or later and
+  the `fcntl` module. The QSPI and sensor suites both need to create or
+  open their shared lock in `/run` for writing.
 - `gpiodetect`, `gpioset`, and `gpioget` from libgpiod 2.x for GPIO, plus
   `killall` to release lines held by earlier `gpioset` processes on the fixture
 - `devmem` for PL GPIO
@@ -48,6 +50,10 @@ The suite names are `emmc`, `eth`, `gpio`, `pl_gpio`, `qspi`, `rtc`, and `sensor
 Ethernet uses `end0` when present, otherwise `eth0`. Set `ETH_INTERFACE` for
 another port name. The default peer is that port's IPv4 gateway. Set `ETH_PEER`
 to the IPv4 address of a fixture host that answers ping to test an isolated LAN.
+
+The QSPI and sensor suites share an exclusive lock at `/run/ship-test-rpmsg.lock`
+for the entire run of each suite. Avoid using the RPMsg console manually
+while either suite is running.
 
 QSPI supports `QSPI_CS0_DEVICE`, `QSPI_CS1_DEVICE`, `QSPI_CHUNK_SIZE` (bytes),
 `QSPI_REMOTEPROC_STATE`, `QSPI_RPMSG_TTY`, `QSPI_RPMSG_TIMEOUT` (seconds),
