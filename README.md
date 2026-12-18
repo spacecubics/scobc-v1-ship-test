@@ -53,8 +53,10 @@ another port name. The default peer is that port's IPv4 gateway. Set `ETH_PEER`
 to the IPv4 address of a fixture host that answers ping to test an isolated LAN.
 
 The QSPI and sensor suites share an exclusive lock at `/run/ship-test-rpmsg.lock`
-for the entire run of each suite. Avoid using the RPMsg console manually
-while either suite is running.
+for the entire run of each suite. If the lock is busy, the suite reports
+the wait once and aborts after `RPMSG_LOCK_TIMEOUT` seconds (default 30,
+minimum 1). The timeout leaves the current holder's lock intact. Avoid
+using the RPMsg console manually while either suite is running.
 
 QSPI supports `QSPI_CS0_DEVICE`, `QSPI_CS1_DEVICE`, `QSPI_CHUNK_SIZE` (bytes),
 `QSPI_REMOTEPROC_STATE`, `QSPI_RPMSG_TTY`, `QSPI_RPMSG_TIMEOUT` (seconds),

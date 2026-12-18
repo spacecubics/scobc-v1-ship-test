@@ -24,9 +24,26 @@ def command(*args, input_text=None, pass_fds=()):
 @contextmanager
 def rpmsg_lock():
     """Keep bank selection and console traffic exclusive across test runs."""
+    timeout = int(os.environ.get("RPMSG_LOCK_TIMEOUT") or "30")
+    if timeout < 1:
+        raise ValueError("RPMSG_LOCK_TIMEOUT must be at least 1 second")
     with RPMSG_LOCK.open("a") as lock:
         # The lock survives the runner if an MTD worker still holds this fd.
-        fcntl.flock(lock, fcntl.LOCK_EX)
+        deadline = time.monotonic() + timeout
+        waiting = False
+        while time.monotonic() < deadline:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if not waiting:
+                    print(f"Waiting up to {timeout} s for RPMsg lock {RPMSG_LOCK}", flush=True)
+                    waiting = True
+                remaining = deadline - time.monotonic()
+                if remaining > 0:
+                    time.sleep(min(0.1, remaining))
+        else:
+            raise RuntimeError(f"Timed out after {timeout} s waiting for {RPMSG_LOCK}")
         yield lock.fileno()
 
 
