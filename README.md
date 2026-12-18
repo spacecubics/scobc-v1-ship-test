@@ -8,7 +8,7 @@
 | `eth` | Send three IPv4 pings through the selected Ethernet port to its gateway or fixture peer. | At least one echo reply arrives from the peer. |
 | `gpio` | Within each bank, drive one tested output HIGH and all other tested outputs LOW. Repeat for every output. | On every pattern, the selected output’s paired input reads HIGH (`1`) and **every other tested input** in that bank reads LOW (`0`). |
 | `pl_gpio` | Use `devmem` to drive all-zero and single-bit patterns from port 0 to 1 and port 2 to 3. On port 4, hold bit 7 HIGH while exercising the three loopback pairs. | Direction registers match the fixture masks. Ports 1 and 3 reproduce every output pattern exactly. Port 4 reads `0x00`, `0x03`, `0x0C` and `0x30` for outputs `0x80`, `0x81`, `0x84` and `0x90`, respectively. |
-| `qspi` | Test only the first 1 KiB of each CS0 bank and CS1. Write complementary patterns to the CS0 banks and random data to CS1. Read back each pattern, then fill the tested regions with `0xFF` and verify them. | Every tested byte matches. Each reselected CS0 bank returns its own pattern, and bank 0 retains its pattern after the first 1 KiB of bank 1 is filled with `0xFF`. |
+| `qspi` | Check the first 1 KiB of each CS0 bank and CS1. NOR erases whole blocks. Write complementary patterns to the CS0 banks and random data to CS1. Read back each pattern, then fill the tested regions with `0xFF` and verify them. | Every tested byte matches. Each reselected CS0 bank returns its own pattern, and bank 0 retains its pattern after the first 1 KiB of bank 1 is filled with `0xFF`. |
 | `rtc` | Set the RTC from system time, then compare elapsed RTC and system monotonic time once per second for ten samples. | At every sample the RTC has not gone backwards and the two elapsed times differ by at most 1.1 s. |
 | `sensor` | Send `sensor` to the RPU shell over RPMsg. Read the Safety Processor temperature and currents for Total, SYS, PS and PL. | All five readings arrive with the expected units before the timeout. No temperature or current limits are applied. |
 
@@ -18,11 +18,13 @@ was interrupted after partitioning, the test can resume on an unmountable
 every byte is `0x00` or every byte is `0xff`. This recovery reads the entire
 partition before formatting. A mountable partition goes straight to the 4 KiB test.
 
-QSPI checks the MTD type and `MTD_NO_ERASE` flag in sysfs for each device.
-MRAM supports direct writes. On NOR flash, the test runs `flash_erase` before
-writing each pattern and again to leave the first 1 KiB erased. It backs up
-and restores any data beyond the first 1 KiB in the affected eraseblock.
-Interrupting power during erase or restoration can destroy that data.
+**The QSPI test is destructive.** Run it on unprogrammed shipping units.
+The test reads, writes and verifies the first 1 KiB of each CS0 bank and
+CS1. It checks the MTD type and `MTD_NO_ERASE` flag to identify MRAM,
+which supports direct writes. On NOR flash, `flash_erase` erases all
+blocks covering the first 1 KiB before programming and again after
+verification. With a 64 KiB eraseblock, this discards the entire first
+64 KiB. The test makes no backup.
 
 ## Requirements
 
