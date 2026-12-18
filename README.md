@@ -29,10 +29,9 @@ verification. With a 64 KiB eraseblock, this discards the entire first
 ## Requirements
 
 - Run the shipping tests as root on Linux with Python 3.7 or later and
-  the `fcntl` module. The QSPI and sensor suites both need to create or
+  the `fcntl` and `ctypes` modules. The QSPI and sensor suites need to create or
   open their shared lock in `/run` for writing.
-- `gpiodetect`, `gpioset`, and `gpioget` from libgpiod 2.x for GPIO, plus
-  `killall` to release lines held by earlier `gpioset` processes on the fixture
+- `gpiodetect`, `gpioset` with `--banner`, and `gpioget` from libgpiod 2.x for GPIO
 - `devmem` for PL GPIO
 - `mount`, `umount`, util-linux `fdisk` with `--lock` support, and `mkfs.vfat` for eMMC
 - `mtd_debug` for QSPI and `flash_erase` for NOR flash
