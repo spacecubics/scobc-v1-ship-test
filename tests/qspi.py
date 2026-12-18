@@ -6,7 +6,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from _common import command, run_suites, start_rpu, verify_files
+from _common import command, rpmsg_lock, run_suites, start_rpu, verify_files
 
 TEST_SIZE = 1024
 MTD_NO_ERASE = 0x1000
@@ -52,8 +52,9 @@ def erase_geometry(device):
 
 
 class Memory:
-    def __init__(self, device, directory, chunk):
+    def __init__(self, device, directory, chunk, lock_fd):
         self.erase_blocks, self.tail_size = erase_geometry(device)
+        self.lock_fd = lock_fd
         self.size = TEST_SIZE
         self.device = device
         self.chunk = min(chunk, TEST_SIZE)
@@ -61,7 +62,8 @@ class Memory:
         self.readback = directory / "readback.bin"
 
     def transfer(self, operation, offset, length, path):
-        command("mtd_debug", operation, self.device, str(offset), str(length), path)
+        command("mtd_debug", operation, self.device, str(offset), str(length), path,
+                pass_fds=(self.lock_fd,))
 
     def erase(self):
         # A zero count tells flash_erase to erase the entire device.
@@ -77,7 +79,8 @@ class Memory:
             if len(data) != length:
                 raise ValueError(f"Incomplete eraseblock backup: {self.device}")
             restore = data != b"\xff" * length
-        command("flash_erase", self.device, "0", str(self.erase_blocks))
+        command("flash_erase", self.device, "0", str(self.erase_blocks),
+                pass_fds=(self.lock_fd,))
         if restore:
             self.transfer("write", self.size, length, tail)
             self.transfer("read", self.size, length, self.readback)
@@ -136,6 +139,11 @@ def switch_bank(tty, bank, delay):
 
 
 def run(results):
+    with rpmsg_lock() as lock_fd:
+        run_locked(results, lock_fd)
+
+
+def run_locked(results, lock_fd):
     cs0 = Path(setting("CS0_DEVICE", "/dev/mtd0"))
     cs1 = Path(setting("CS1_DEVICE", "/dev/mtd1"))
     if cs0.resolve() == cs1.resolve():
@@ -149,7 +157,7 @@ def run(results):
         raise RuntimeError("Command not found: mtd_debug")
 
     with results.check("Boot Memory (CS0)"), tempfile.TemporaryDirectory() as directory:
-        memory = Memory(cs0, Path(directory), chunk)
+        memory = Memory(cs0, Path(directory), chunk, lock_fd)
         start_rpu(state, tty, timeout)
         switch_bank(tty, 0, delay)
         bank0 = memory.write_random("bank0.bin")
@@ -172,7 +180,7 @@ def run(results):
         memory.fill_ff()
 
     with results.check("High Reliability Memory (CS1)"), tempfile.TemporaryDirectory() as directory:
-        memory = Memory(cs1, Path(directory), chunk)
+        memory = Memory(cs1, Path(directory), chunk, lock_fd)
         pattern = memory.write_random("cs1.bin")
         memory.verify(pattern)
         pattern.unlink()

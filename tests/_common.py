@@ -1,5 +1,6 @@
 """Shared command execution and reporting for the shipping tests."""
 
+import fcntl
 import os
 import signal
 import subprocess
@@ -7,14 +8,26 @@ import time
 from contextlib import contextmanager
 from pathlib import Path
 
+RPMSG_LOCK = Path("/run/ship-test-rpmsg.lock")
 
-def command(*args, input_text=None):
+
+def command(*args, input_text=None, pass_fds=()):
     result = subprocess.run(args, input=input_text, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, errors="replace")
+                            stderr=subprocess.PIPE, text=True, errors="replace",
+                            pass_fds=pass_fds)
     if result.returncode:
         detail = result.stderr.strip() or result.stdout.strip()
         raise RuntimeError(f"{' '.join(map(str, args))} exited {result.returncode}: {detail}")
     return result.stdout.strip()
+
+
+@contextmanager
+def rpmsg_lock():
+    """Keep bank selection and console traffic exclusive across test runs."""
+    with RPMSG_LOCK.open("a") as lock:
+        # The lock survives the runner if an MTD worker still holds this fd.
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield lock.fileno()
 
 
 def start_rpu(state, tty, timeout):
