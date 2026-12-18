@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import errno
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -9,6 +10,18 @@ from _common import command, run_suites
 
 DEVICE = Path("/dev/mmcblk1")
 PARTITION = Path("/dev/mmcblk1p1")
+
+
+def is_mounted(mount):
+    # Device numbers can match when TMPDIR is on the eMMC partition.
+    target = os.fsencode(mount.resolve())
+    with open("/proc/self/mountinfo", "rb") as table:
+        for entry in table:
+            # The fifth field uses octal escapes for whitespace and backslashes.
+            point = entry.split(b" ", 5)[4]
+            if re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m[1], 8)]), point) == target:
+                return True
+    return False
 
 
 def open_partition():
@@ -58,7 +71,7 @@ def mount_emmc(mount):
                     command("mount", PARTITION, mount)
                     return
                 except RuntimeError as mount_error:
-                    if partitions != [str(PARTITION)]:
+                    if is_mounted(mount) or partitions != [str(PARTITION)]:
                         raise
                     types = command("fdisk", "-l", "-o", "Device,Id", DEVICE)
                     if [str(PARTITION), "b"] not in [line.split() for line in types.splitlines()]:
@@ -75,10 +88,8 @@ def run(results):
     mount = Path(tempfile.mkdtemp(prefix="emmc-test-"))
     try:
         mount_emmc(mount)
-    except (OSError, RuntimeError, ValueError):
-        mount.rmdir()
-        raise
-    try:
+        if not is_mounted(mount):
+            raise RuntimeError(f"eMMC mount not found at {mount}")
         expected = os.urandom(4096)
         with tempfile.NamedTemporaryFile(dir=mount) as target:
             target.write(expected)
@@ -88,7 +99,9 @@ def run(results):
             if Path(target.name).read_bytes() != expected:
                 raise ValueError("eMMC readback differs from the 4 KiB written")
     finally:
-        command("umount", mount)
+        # Mount may have taken effect before the command failed or was interrupted.
+        if is_mounted(mount):
+            command("umount", mount)
         mount.rmdir()
     results.record(True, "4 KiB write and readback")
 
