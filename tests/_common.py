@@ -12,13 +12,46 @@ RPMSG_LOCK = Path("/run/ship-test-rpmsg.lock")
 
 
 def command(*args, input_text=None, pass_fds=()):
-    result = subprocess.run(args, input=input_text, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True, errors="replace",
-                            pass_fds=pass_fds)
-    if result.returncode:
-        detail = result.stderr.strip() or result.stdout.strip()
-        raise RuntimeError(f"{' '.join(map(str, args))} exited {result.returncode}: {detail}")
-    return result.stdout.strip()
+    # Popen can be interrupted after fork but before it returns a handle.
+    # Record the first signal and let the parent finish launching the child.
+    pending = None
+    communicating = False
+
+    def cancel(signum, frame):
+        nonlocal pending
+        if pending is None:
+            pending = SystemExit(128 + signum)
+            if communicating:
+                raise pending
+
+    handlers = {}
+    try:
+        for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+            handlers[sig] = signal.signal(sig, cancel)
+        stdin = subprocess.PIPE if input_text is not None else None
+        with subprocess.Popen(args, stdin=stdin, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, errors="replace",
+                              pass_fds=pass_fds) as process:
+            try:
+                communicating = True
+                if pending is None:
+                    stdout, stderr = process.communicate(input_text)
+            finally:
+                # Popen waits on context exit. Keep further signals from
+                # interrupting the kill and wait before hardware cleanup.
+                communicating = False
+                if process.returncode is None:
+                    process.kill()
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+        if pending is not None:
+            raise pending
+
+    if process.returncode:
+        detail = stderr.strip() or stdout.strip()
+        raise RuntimeError(f"{' '.join(map(str, args))} exited {process.returncode}: {detail}")
+    return stdout.strip()
 
 
 @contextmanager
