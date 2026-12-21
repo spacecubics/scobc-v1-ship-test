@@ -138,6 +138,8 @@ def boot_memory_port(tty, request, timeout):
         for line in lines:
             if "Set boot memory failed" in line:
                 raise RuntimeError(line)
+            # The RPU can echo "bootmem " without a newline before the reply.
+            line = re.sub(r"^bootmem ", "", line)
             if line.startswith("Boot memory port:"):
                 port = line.partition(":")[2].strip()
                 if port not in ("0", "1"):
