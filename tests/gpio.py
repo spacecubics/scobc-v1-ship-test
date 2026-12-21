@@ -45,8 +45,18 @@ def hold_outputs(chip, settings):
 
 
 def run(results):
-    if (RESTART_DRIVER / "gpio-restart").exists():
-        (RESTART_DRIVER / "unbind").write_text("gpio-restart\n")
+    restart = RESTART_DRIVER / "gpio-restart"
+    was_bound = restart.exists()
+    try:
+        if was_bound:
+            (RESTART_DRIVER / "unbind").write_text("gpio-restart\n")
+        check_banks(results)
+    finally:
+        if was_bound and not restart.exists():
+            (RESTART_DRIVER / "bind").write_text("gpio-restart\n")
+
+
+def check_banks(results):
     chips = command("gpiodetect").splitlines()
     for bank, label, pairs in BANKS:
         matches = [row.split()[0] for row in chips if label in row]
