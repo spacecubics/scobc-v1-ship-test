@@ -93,7 +93,6 @@ class Memory:
         self.transfer("read", 0, self.size, self.readback)
         if self.readback.read_bytes() != pattern.read_bytes():
             raise ValueError(f"QSPI readback differs from {pattern.name}")
-        self.readback.unlink()
 
     def write(self, pattern):
         self.erase()
@@ -171,20 +170,17 @@ def run_locked(results, lock_fd):
             memory.verify(bank0)
             switch_bank(tty, 1, delay)
             memory.verify(bank1)
-            bank1.unlink()
             memory.fill_ff()
         finally:
             switch_bank(tty, 0, delay)
         # Filling bank 1 must leave the test pattern in bank 0 intact.
         memory.verify(bank0)
-        bank0.unlink()
         memory.fill_ff()
 
     with results.check("High Reliability Memory (CS1)"), tempfile.TemporaryDirectory() as directory:
         memory = Memory(cs1, Path(directory), chunk, lock_fd)
         pattern = memory.write_random("cs1.bin")
         memory.verify(pattern)
-        pattern.unlink()
         memory.fill_ff()
 
 
