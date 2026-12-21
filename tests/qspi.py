@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from _common import command, rpmsg_lock, run_suites, start_rpu, verify_files
+from _common import command, rpmsg_lock, run_suites, start_rpu
 
 TEST_SIZE = 1024
 MTD_NO_ERASE = 0x1000
@@ -91,7 +91,8 @@ class Memory:
 
     def verify(self, pattern):
         self.transfer("read", 0, self.size, self.readback)
-        verify_files(pattern, self.readback)
+        if self.readback.read_bytes() != pattern.read_bytes():
+            raise ValueError(f"QSPI readback differs from {pattern.name}")
         self.readback.unlink()
 
     def write(self, pattern):

@@ -90,18 +90,6 @@ def start_rpu(state, tty, timeout):
         time.sleep(1)
 
 
-def verify_files(expected, actual):
-    with expected.open("rb") as source, actual.open("rb") as readback:
-        offset = 0
-        while True:
-            block = source.read(1024 * 1024)
-            if block != readback.read(1024 * 1024):
-                raise ValueError(f"{actual.name} differs from {expected.name} in block at byte {offset}")
-            if not block:
-                return
-            offset += len(block)
-
-
 class Results:
     def __init__(self, suite):
         self.suite = suite
