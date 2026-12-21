@@ -81,3 +81,13 @@ Use `SENSOR_REMOTEPROC_STATE` and `SENSOR_RPMSG_TTY` to override
 `/sys/class/remoteproc/remoteproc0/state` and `/dev/ttyRPMSG0`.
 `SENSOR_RPMSG_TIMEOUT` defaults to 10 seconds for the console to appear
 and another 10 seconds for the response.
+
+## Host regression tests
+
+Run the regression tests from the repository root on a Linux development
+machine. They use the Python standard library and require no board or root
+privileges.
+
+```sh
+python3 -m unittest discover -s unit_tests
+```
