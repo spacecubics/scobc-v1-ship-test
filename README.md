@@ -66,6 +66,10 @@ using the RPMsg console manually while either suite is running.
 QSPI supports `QSPI_CS0_DEVICE`, `QSPI_CS1_DEVICE`, `QSPI_CHUNK_SIZE` (bytes),
 `QSPI_REMOTEPROC_STATE`, `QSPI_RPMSG_TTY`, `QSPI_RPMSG_TIMEOUT` (seconds),
 and `QSPI_BANK_SWITCH_DELAY` (seconds).
+The test checks the port reported by `bootmem` before accessing the selected
+bank. If the first reply still shows the other port, it queries the port
+again after the settling delay (default 1 second). `QSPI_RPMSG_TIMEOUT`
+limits the wait for the console and each reply (default 10 seconds).
 
 The sensor suite estimates input power in watts by multiplying `CV Total`
 in amperes by the nominal 5 V input. The shell reports no measured voltage.

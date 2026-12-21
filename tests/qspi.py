@@ -8,7 +8,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from _common import command, rpmsg_lock, run_suites, start_rpu
+from _common import command, rpmsg_lock, rpmsg_request, run_suites, start_rpu
 
 TEST_SIZE = 1024
 MTD_NO_ERASE = 0x1000
@@ -133,9 +133,27 @@ class Memory:
                 raise ValueError(f"FF verification failed at offset {offset}")
 
 
-def switch_bank(tty, bank, delay):
-    tty.write_text(f"bootmem {bank}\n")
+def boot_memory_port(tty, request, timeout):
+    with rpmsg_request(tty, request, timeout) as lines:
+        for line in lines:
+            if "Set boot memory failed" in line:
+                raise RuntimeError(line)
+            if line.startswith("Boot memory port:"):
+                port = line.partition(":")[2].strip()
+                if port not in ("0", "1"):
+                    raise ValueError(f"Invalid boot memory response: {line}")
+                return int(port)
+    raise RuntimeError(f"Timed out waiting for a reply to {request}")
+
+
+def switch_bank(tty, bank, delay, timeout):
+    selected = boot_memory_port(tty, f"bootmem {bank}", timeout)
     time.sleep(delay)
+    # The shell reads the selector immediately after setting it.
+    if selected != bank:
+        selected = boot_memory_port(tty, "bootmem", timeout)
+        if selected != bank:
+            raise RuntimeError(f"Boot memory port {selected} selected, expected {bank}")
 
 
 def run(results):
@@ -159,20 +177,20 @@ def run_locked(results, lock_fd):
     with results.check("Boot Memory (CS0)"), tempfile.TemporaryDirectory() as directory:
         memory = Memory(cs0, Path(directory), chunk, lock_fd)
         start_rpu(state, tty, timeout)
-        switch_bank(tty, 0, delay)
+        switch_bank(tty, 0, delay, timeout)
         bank0 = memory.write_random("bank0.bin")
         try:
-            switch_bank(tty, 1, delay)
+            switch_bank(tty, 1, delay, timeout)
             bank1 = memory.write_inverse(bank0, "bank1.bin")
             # Every bit differs between banks. Read each only after switching
             # away and back, so an ignored selection cannot pass a local echo.
-            switch_bank(tty, 0, delay)
+            switch_bank(tty, 0, delay, timeout)
             memory.verify(bank0)
-            switch_bank(tty, 1, delay)
+            switch_bank(tty, 1, delay, timeout)
             memory.verify(bank1)
             memory.fill_ff()
         finally:
-            switch_bank(tty, 0, delay)
+            switch_bank(tty, 0, delay, timeout)
         # Filling bank 1 must leave the test pattern in bank 0 intact.
         memory.verify(bank0)
         memory.fill_ff()
