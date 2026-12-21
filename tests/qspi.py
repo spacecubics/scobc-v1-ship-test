@@ -98,7 +98,6 @@ class Memory:
     def write(self, pattern):
         self.erase()
         self.transfer("write", 0, self.size, pattern)
-        os.sync()
 
     def write_random(self, name):
         pattern = self.directory / name
@@ -125,7 +124,6 @@ class Memory:
             length = min(self.chunk, self.size - offset)
             pattern.write_bytes(b"\xff" * length)
             self.transfer("write", offset, length, pattern)
-        os.sync()
         self.verify_ff()
 
     def verify_ff(self):
