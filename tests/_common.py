@@ -2,12 +2,16 @@
 
 import fcntl
 import os
+import re
+import select
 import signal
 import subprocess
+import termios
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 RPMSG_LOCK = Path("/run/ship-test-rpmsg.lock")
 
 
@@ -88,6 +92,47 @@ def start_rpu(state, tty, timeout):
         if time.monotonic() >= deadline:
             raise RuntimeError(f"RPMsg console did not appear: {tty}")
         time.sleep(1)
+
+
+def _reply_lines(fd, timeout):
+    deadline = time.monotonic() + timeout
+    pending = b""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            return
+        data = os.read(fd, 4096)
+        if not data:
+            raise RuntimeError("RPMsg console disconnected")
+        lines = (pending + data).replace(b"\r", b"\n").split(b"\n")
+        pending = lines.pop()
+        for raw in lines:
+            line = ANSI.sub("", raw.decode("ascii", errors="replace")).strip()
+            if "read failed" in line or "IPC is not initialized" in line or "not found" in line:
+                raise RuntimeError(line)
+            yield line
+
+
+@contextmanager
+def rpmsg_request(tty, request, timeout):
+    message = (request + "\n").encode("ascii")
+    try:
+        with tty.open("r+b", buffering=0) as console:
+            fd = console.fileno()
+            saved = termios.tcgetattr(fd)
+            settings = saved.copy()
+            settings[1] &= ~termios.OPOST
+            settings[3] &= ~(termios.ICANON | termios.ECHO)
+            try:
+                # Flush stale replies before sending the next command.
+                termios.tcsetattr(fd, termios.TCSAFLUSH, settings)
+                if console.write(message) != len(message):
+                    raise RuntimeError(f"Incomplete RPMsg {request} command")
+                yield _reply_lines(fd, timeout)
+            finally:
+                termios.tcsetattr(fd, termios.TCSANOW, saved)
+    except termios.error as exc:
+        raise RuntimeError(f"Cannot configure {tty}: {exc}") from exc
 
 
 class Results:
