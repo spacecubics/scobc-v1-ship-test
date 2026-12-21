@@ -46,10 +46,10 @@ cannot cover the test range.
 ## Usage
 
 ```sh
-./run.py                 # Run all seven suites
-./run.py gpio pl_gpio    # Run selected suites once each
-./run.py sensor          # Read temperature and current and estimate power
-./tests/rtc.py           # Run a suite directly
+./ship-test.py                 # Run all seven suites
+./ship-test.py gpio pl_gpio    # Run selected suites once each
+./ship-test.py sensor          # Read temperature and current and estimate power
+./tests/rtc.py                 # Run a suite directly
 ```
 
 The suite names are `emmc`, `eth`, `gpio`, `pl_gpio`, `qspi`, `rtc`, and `sensor`.
