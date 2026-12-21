@@ -20,11 +20,16 @@ partition before formatting. A mountable partition goes straight to the 4 KiB te
 
 **The QSPI test is destructive.** Run it on unprogrammed shipping units.
 The test reads, writes and verifies the first 1 KiB of each CS0 bank and
-CS1. It checks the MTD type and `MTD_NO_ERASE` flag to identify MRAM,
-which supports direct writes. On NOR flash, `flash_erase` erases all
-blocks covering the first 1 KiB before programming and again after
-verification. With a 64 KiB eraseblock, this discards the entire first
-64 KiB. The test makes no backup.
+CS1. It checks the MTD type and `MTD_NO_ERASE` flag to write FRAM and MRAM
+directly. On NOR flash, the test erases whole blocks covering the first
+1 KiB before programming and again after verification. It makes no backup.
+
+Uniform NOR uses `flash_erase`. For NOR with multiple erase regions, the
+test queries the first region with `MEMGETREGIONINFO` and passes the erase
+length in bytes to `mtd_debug erase`. On a Rev.A S25FS512S with 4 KiB
+sectors at the start, this erases the first 4 KiB of each bank even though
+the device-wide erase size is 256 KiB. The test stops if the first region
+cannot cover the test range.
 
 ## Requirements
 
@@ -34,7 +39,7 @@ verification. With a 64 KiB eraseblock, this discards the entire first
 - `gpiodetect`, `gpioset` with `--banner`, and `gpioget` from libgpiod 2.x for GPIO
 - `devmem` for PL GPIO
 - `mount`, `umount`, `fdisk` (BusyBox or util-linux), and `mkfs.vfat` for eMMC
-- `mtd_debug` for QSPI and `flash_erase` for NOR flash
+- `mtd_debug` for QSPI and `flash_erase` for uniform NOR flash
 - RPU firmware with the RPMsg shell commands `bootmem` for QSPI and `sensor` for sensor readings
 - `hwclock` for RTC, and `ip` and `ping` for Ethernet
 
