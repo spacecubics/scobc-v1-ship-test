@@ -19,6 +19,10 @@ every byte is `0x00` or every byte is `0xff`. This recovery reads the entire
 partition before formatting. A mountable partition goes straight to the 4 KiB test.
 
 **The QSPI test is destructive.** Run it on unprogrammed shipping units.
+The test writes to CS1 only after both CS0 banks pass and read back as
+`0xFF`. While CS1 holds its test pattern, both CS0 banks must still read
+back as `0xFF`. This detects CS1 writes that reach either boot bank.
+
 The test reads, writes and verifies the first 1 KiB of each CS0 bank and
 CS1. It checks the MTD type and `MTD_NO_ERASE` flag to write FRAM and MRAM
 directly. On NOR flash, the test erases whole blocks covering the first

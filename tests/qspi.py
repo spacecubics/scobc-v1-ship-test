@@ -125,12 +125,12 @@ class Memory:
             self.transfer("write", offset, length, pattern)
         self.verify_ff()
 
-    def verify_ff(self):
+    def verify_ff(self, label=None):
         for offset in range(0, self.size, self.chunk):
             length = min(self.chunk, self.size - offset)
             self.transfer("read", offset, length, self.readback)
             if self.readback.read_bytes() != b"\xff" * length:
-                raise ValueError(f"FF verification failed at offset {offset}")
+                raise ValueError(f"{label or self.device}: FF verification failed at offset {offset}")
 
 
 def boot_memory_port(tty, request, timeout):
@@ -157,11 +157,11 @@ def switch_bank(tty, bank, delay, timeout):
 
 
 def run(results):
-    with rpmsg_lock() as lock_fd:
-        run_locked(results, lock_fd)
+    with rpmsg_lock() as lock_fd, tempfile.TemporaryDirectory() as directory:
+        run_locked(results, lock_fd, Path(directory))
 
 
-def run_locked(results, lock_fd):
+def run_locked(results, lock_fd, directory):
     cs0 = Path(setting("CS0_DEVICE", "/dev/mtd0"))
     cs1 = Path(setting("CS1_DEVICE", "/dev/mtd1"))
     if cs0.resolve() == cs1.resolve():
@@ -174,31 +174,41 @@ def run_locked(results, lock_fd):
     if shutil.which("mtd_debug") is None:
         raise RuntimeError("Command not found: mtd_debug")
 
-    with results.check("Boot Memory (CS0)"), tempfile.TemporaryDirectory() as directory:
-        memory = Memory(cs0, Path(directory), chunk, lock_fd)
+    with results.check("Boot Memory (CS0)"):
+        boot = Memory(cs0, directory, chunk, lock_fd)
         start_rpu(state, tty, timeout)
         switch_bank(tty, 0, delay, timeout)
-        bank0 = memory.write_random("bank0.bin")
+        bank0 = boot.write_random("bank0.bin")
         try:
             switch_bank(tty, 1, delay, timeout)
-            bank1 = memory.write_inverse(bank0, "bank1.bin")
+            bank1 = boot.write_inverse(bank0, "bank1.bin")
             # Every bit differs between banks. Read each only after switching
             # away and back, so an ignored selection cannot pass a local echo.
             switch_bank(tty, 0, delay, timeout)
-            memory.verify(bank0)
+            boot.verify(bank0)
             switch_bank(tty, 1, delay, timeout)
-            memory.verify(bank1)
-            memory.fill_ff()
+            boot.verify(bank1)
+            boot.fill_ff()
         finally:
             switch_bank(tty, 0, delay, timeout)
         # Filling bank 1 must leave the test pattern in bank 0 intact.
-        memory.verify(bank0)
-        memory.fill_ff()
+        boot.verify(bank0)
+        boot.fill_ff()
 
-    with results.check("High Reliability Memory (CS1)"), tempfile.TemporaryDirectory() as directory:
-        memory = Memory(cs1, Path(directory), chunk, lock_fd)
+    if results.failed:
+        return
+
+    with results.check("High Reliability Memory (CS1)"):
+        memory = Memory(cs1, directory, chunk, lock_fd)
         pattern = memory.write_random("cs1.bin")
         memory.verify(pattern)
+        # A write and read on the same misrouted chip select can agree.
+        boot.verify_ff("CS0 bank 0 after CS1 write")
+        try:
+            switch_bank(tty, 1, delay, timeout)
+            boot.verify_ff("CS0 bank 1 after CS1 write")
+        finally:
+            switch_bank(tty, 0, delay, timeout)
         memory.fill_ff()
 
 
