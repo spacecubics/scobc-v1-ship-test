@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
+import fcntl
 import os
 import re
 import shutil
+import struct
 import tempfile
 import time
 from pathlib import Path
@@ -10,6 +12,9 @@ from _common import command, rpmsg_lock, run_suites, start_rpu, verify_files
 
 TEST_SIZE = 1024
 MTD_NO_ERASE = 0x1000
+# Linux mtd-abi.h: _IOWR('M', 8, struct region_info_user) on arm64.
+MEMGETREGIONINFO = 0xC0104D08
+REGION_INFO = struct.Struct("=4I")
 INVERT_BITS = bytes(range(255, -1, -1))
 
 
@@ -24,7 +29,7 @@ def number(name, default, minimum):
     return int(value)
 
 
-def erase_block_count(device):
+def erase_command(device):
     if not device.is_char_device():
         raise ValueError(f"MTD character device not found: {device}")
     dev = device.stat().st_rdev
@@ -32,28 +37,41 @@ def erase_block_count(device):
     size = int((info / "size").read_text())
     if size < TEST_SIZE:
         raise ValueError(f"MTD device is smaller than {TEST_SIZE} bytes: {device}")
-    # The SPI NOR driver reports MRAM as "nor" too, but sets MTD_NO_ERASE.
+    # The SPI NOR driver reports FRAM and MRAM as "nor" with MTD_NO_ERASE.
     kind = (info / "type").read_text().strip()
     flags = int((info / "flags").read_text(), 0)
     if kind not in ("nor", "ram"):
         raise ValueError(f"Unsupported MTD type for {device}: {kind}")
     if kind == "ram" or flags & MTD_NO_ERASE:
-        return 0
+        return None
 
-    if shutil.which("flash_erase") is None:
-        raise RuntimeError("Command not found: flash_erase")
-    block = int((info / "erasesize").read_text())
-    if block <= 0 or int((info / "numeraseregions").read_text()) != 0:
+    regions = int((info / "numeraseregions").read_text())
+    if regions:
+        # The test starts at offset zero. Request region index zero only.
+        with device.open("rb") as mtd:
+            data = fcntl.ioctl(mtd, MEMGETREGIONINFO, bytes(REGION_INFO.size))
+        offset, block, blocks, _ = REGION_INFO.unpack(data)
+        if offset != 0 or blocks * block < TEST_SIZE or blocks * block > size:
+            raise ValueError(f"Invalid first erase region for {device}")
+    else:
+        block = int((info / "erasesize").read_text())
+    if block <= 0:
         raise ValueError(f"Unsupported erase geometry for {device}")
     count = (TEST_SIZE + block - 1) // block
     if count * block > size:
         raise ValueError(f"Erase range exceeds device size: {device}")
-    return count
+    if regions:
+        # flash_erase uses the device-wide erase size, which can be larger
+        # than the first sector. mtd_debug erase takes a byte length.
+        return ("mtd_debug", "erase", device, "0", str(count * block))
+    if shutil.which("flash_erase") is None:
+        raise RuntimeError("Command not found: flash_erase")
+    return ("flash_erase", device, "0", str(count))
 
 
 class Memory:
     def __init__(self, device, directory, chunk, lock_fd):
-        self.erase_blocks = erase_block_count(device)
+        self.erase_args = erase_command(device)
         self.lock_fd = lock_fd
         self.size = TEST_SIZE
         self.device = device
@@ -66,11 +84,9 @@ class Memory:
                 pass_fds=(self.lock_fd,))
 
     def erase(self):
-        # A zero count tells flash_erase to erase the entire device.
-        if not self.erase_blocks:
+        if not self.erase_args:
             return
-        command("flash_erase", self.device, "0", str(self.erase_blocks),
-                pass_fds=(self.lock_fd,))
+        command(*self.erase_args, pass_fds=(self.lock_fd,))
         self.verify_ff()
 
     def verify(self, pattern):
@@ -100,7 +116,7 @@ class Memory:
         return pattern
 
     def fill_ff(self):
-        if self.erase_blocks:
+        if self.erase_args:
             self.erase()
             return
         pattern = self.directory / "ff.bin"
